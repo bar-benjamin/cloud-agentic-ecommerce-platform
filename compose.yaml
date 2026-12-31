@@ -1,0 +1,182 @@
+name: ecommerce
+
+x-service: &service
+  restart: unless-stopped
+  stop_grace_period: 30s
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request as r; r.urlopen('http://localhost:8000/health/ready', timeout=3)
+    interval: 5s
+    timeout: 5s
+    retries: 12
+
+x-environment: &environment
+  JWKS_URL: http://identity:8000/.well-known/jwks.json
+  KAFKA_SERVERS: kafka:19092
+
+x-migration: &migration
+  image: amacneil/dbmate:2
+  command: ["--migrations-dir", "/migrations", "--no-dump-schema", "--wait", "migrate"]
+  depends_on:
+    postgres: { condition: service_healthy }
+
+services:
+  gateway:
+    <<: *service
+    build: { context: ., args: { SERVICE: gateway } }
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    ports: ["8080:8000"]
+    depends_on:
+      redis: { condition: service_healthy }
+
+  identity:
+    <<: *service
+    build: { context: ., args: { SERVICE: identity } }
+    environment:
+      <<: *environment
+      DATABASE_URL: postgres://identity:${SERVICE_DB_PASSWORD}@postgres:5432/identity?sslmode=disable
+      JWT_PRIVATE_KEY_PATH: /run/secrets/jwt_private_key
+      FIRST_ADMIN_EMAIL: ${FIRST_ADMIN_EMAIL}
+      FIRST_ADMIN_PASSWORD: ${FIRST_ADMIN_PASSWORD}
+    secrets: [jwt_private_key]
+    depends_on:
+      migrate-identity: { condition: service_completed_successfully }
+
+  catalog:
+    <<: *service
+    build: { context: ., args: { SERVICE: catalog } }
+    environment:
+      <<: *environment
+      DATABASE_URL: postgres://catalog:${SERVICE_DB_PASSWORD}@postgres:5432/catalog?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      migrate-catalog: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+
+  ordering:
+    <<: *service
+    build: { context: ., args: { SERVICE: ordering } }
+    environment:
+      <<: *environment
+      DATABASE_URL: postgres://ordering:${SERVICE_DB_PASSWORD}@postgres:5432/ordering?sslmode=disable
+      CATALOG_URL: http://catalog:8000
+    depends_on:
+      migrate-ordering: { condition: service_completed_successfully }
+      kafka: { condition: service_healthy }
+
+  payments:
+    <<: *service
+    build: { context: ., args: { SERVICE: payments } }
+    environment:
+      <<: *environment
+      DATABASE_URL: postgres://payments:${SERVICE_DB_PASSWORD}@postgres:5432/payments?sslmode=disable
+    depends_on:
+      migrate-payments: { condition: service_completed_successfully }
+      kafka: { condition: service_healthy }
+
+  notifications:
+    <<: *service
+    build: { context: ., args: { SERVICE: notifications } }
+    environment:
+      <<: *environment
+      DATABASE_URL: postgres://notifications:${SERVICE_DB_PASSWORD}@postgres:5432/notifications?sslmode=disable
+    depends_on:
+      migrate-notifications: { condition: service_completed_successfully }
+      kafka: { condition: service_healthy }
+
+  migrate-identity:
+    <<: *migration
+    environment:
+      DATABASE_URL: postgres://identity:${SERVICE_DB_PASSWORD}@postgres:5432/identity?sslmode=disable
+    volumes: ["./services/identity/migrations:/migrations:ro"]
+
+  migrate-catalog:
+    <<: *migration
+    environment:
+      DATABASE_URL: postgres://catalog:${SERVICE_DB_PASSWORD}@postgres:5432/catalog?sslmode=disable
+    volumes: ["./services/catalog/migrations:/migrations:ro"]
+
+  migrate-ordering:
+    <<: *migration
+    environment:
+      DATABASE_URL: postgres://ordering:${SERVICE_DB_PASSWORD}@postgres:5432/ordering?sslmode=disable
+    volumes: ["./services/ordering/migrations:/migrations:ro"]
+
+  migrate-payments:
+    <<: *migration
+    environment:
+      DATABASE_URL: postgres://payments:${SERVICE_DB_PASSWORD}@postgres:5432/payments?sslmode=disable
+    volumes: ["./services/payments/migrations:/migrations:ro"]
+
+  migrate-notifications:
+    <<: *migration
+    environment:
+      DATABASE_URL: postgres://notifications:${SERVICE_DB_PASSWORD}@postgres:5432/notifications?sslmode=disable
+    volumes: ["./services/notifications/migrations:/migrations:ro"]
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make setup}
+      SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Over TCP: the setup phase only listens on a socket, so this waits until it is done.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:4.1.1
+    restart: unless-stopped
+    environment:
+      # One node that is both broker and controller. Kafka 4 no longer needs ZooKeeper.
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # Kafka tells clients which address to use, and it differs inside and outside the network.
+      KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://localhost:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # There is only one node to keep copies on.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      # The services create their topics. A typo should fail and not create another one.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # Remembered for longer than the messages, so a stopped service never starts over.
+      KAFKA_OFFSETS_RETENTION_MINUTES: 43200
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xmx512m
+    ports: ["127.0.0.1:9092:9092"]
+    volumes: ["kafka-data:/var/lib/kafka/data"]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "9092"]
+      interval: 3s
+      retries: 20
+
+secrets:
+  jwt_private_key:
+    file: .secrets/jwt_private_key.pem
+
+volumes:
+  postgres-data:
+  kafka-data:
