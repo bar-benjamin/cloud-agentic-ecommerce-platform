@@ -1,3 +1,4 @@
+#!/bin/sh
 # Shared by the scripts in this folder.
 AWS_REGION=${AWS_REGION:-$(aws configure get region || echo us-east-1)}
 export AWS_REGION

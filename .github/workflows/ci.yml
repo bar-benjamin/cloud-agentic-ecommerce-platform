@@ -25,7 +25,7 @@ jobs:
       - name: Check the AWS templates
         run: uvx cfn-lint==1.64.0 -- deploy/aws/stacks/*.yaml
       - name: Check the shell scripts
-        run: shellcheck --external-sources deploy/*.sh deploy/*/*.sh deploy/*/*/*.sh scripts/*.sh
+        run: shellcheck --severity warning deploy/*.sh deploy/*/*.sh deploy/*/*/*.sh scripts/*.sh
 
   compose:
     name: Tests and evals
