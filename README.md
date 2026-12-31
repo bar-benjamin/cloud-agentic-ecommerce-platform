@@ -182,7 +182,7 @@ Plain YAML in [`deploy/k8s`](deploy/k8s): [`base`](deploy/k8s/base) holds what i
 
 | Problem | Solution |
 | --- | --- |
-| A release must not lose a request | A new pod has to be ready before an old one goes. The old one gets 5 seconds to leave the load balancer and then finishes its work |
+| A release must not lose a request | A new pod has to be ready before an old one goes. The old one leaves the load balancer, [asks its clients to connect again](libs/shop_common/shop_common/draining.py) and finishes its work |
 | A bad release | [`release.sh`](deploy/k8s/release.sh) waits for every service and goes back to the last release when one doesn't become ready |
 | Two pods change the tables at the same time | Each pod runs the migrations before it starts, and a database lock lets one go first |
 | A broken database restarts every pod | Only the readiness probe asks the database. The liveness probe asks whether the process answers |
@@ -195,6 +195,7 @@ Plain YAML in [`deploy/k8s`](deploy/k8s): [`base`](deploy/k8s/base) holds what i
 | --- | --- |
 | A release of all nine services while 10 shoppers buy all the time | 4,894 requests, none failed |
 | Going back to the release before, same load | 61 seconds, 3,722 requests, none failed |
+| The gateway, catalog and ordering restarted 21 times in a row, 16 shoppers | 20,514 requests, none failed. Without [`draining.py`](libs/shop_common/shop_common/draining.py), 8 restarts lost 7 of 7,017 |
 | A release that can't start, on purpose | It went back by itself after 5 minutes. 8,893 requests in that time, none failed |
 | The database restarts in the middle of a release | The release waited for it and finished |
 | The sales report after all of that | The same 6,874 orders and the same revenue as in the orders table |

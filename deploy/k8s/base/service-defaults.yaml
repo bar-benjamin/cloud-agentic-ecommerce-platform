@@ -37,7 +37,8 @@ spec:
             timeoutSeconds: 3
           lifecycle:
             # Kubernetes needs a moment to stop sending requests to a pod that is going away.
-            preStop: { sleep: { seconds: 5 } }
+            # The signal makes the app ask its clients to connect again, see draining.py.
+            preStop: { exec: { command: [sh, -c, "kill -USR1 1 && sleep 5"] } }
           resources:
             requests: { cpu: 50m, memory: 192Mi }
             limits: { memory: 512Mi }

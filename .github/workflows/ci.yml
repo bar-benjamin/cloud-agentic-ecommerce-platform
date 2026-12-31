@@ -75,4 +75,4 @@ jobs:
           kubectl wait job/report-now --for condition=complete --timeout 300s
       - name: Show the cluster when something failed
         if: failure()
-        run: kubectl get pods,events --sort-by .metadata.creationTimestamp
+        run: kubectl get pods && kubectl get events --sort-by .lastTimestamp
