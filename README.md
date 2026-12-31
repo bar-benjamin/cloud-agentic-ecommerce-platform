@@ -269,7 +269,7 @@ tests/                 checkout, duplicate messages and access control
 #### Future Improvements
 
 - **Shopping assistant**  
-  A LangGraph agent that searches products and answers questions with sources, using pgvector and Amazon Bedrock. It can prepare an order, and the shopper has to approve it.
+  A LangChain agent that searches products and answers questions with sources, using MCP, pgvector and Amazon Bedrock. It can prepare an order, and the shopper has to approve it.
 
 - **Cloud and CI/CD**  
   Kubernetes on AWS, with GitHub Actions for tests, images and releases.
