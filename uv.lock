@@ -10,6 +10,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "archive",
     "assistant",
     "catalog",
     "ecommerce-platform",
@@ -80,6 +81,21 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ce/19/fa55962e25ecd5e897310590262162001f34e4e3b2f411864d1da59e66e1/anyio-4.17.0.tar.gz", hash = "sha256:2515199c94f945303809de7ec0437b677bee5d6e3900542e3b2d3c437aa39a87", size = 319901, upload-time = "2026-12-29T22:16:42.035Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7f/91/e3093099b1b5fc519da2d0a3c08068408f0e9693481ae7bce5ccfd444280/anyio-4.17.0-py3-none-any.whl", hash = "sha256:211f4001d0faeb9c51acbb0555f063aa074a1b19f93ae577af258c1a4b6db765", size = 134670, upload-time = "2026-12-29T22:16:40.7Z" },
+]
+
+[[package]]
+name = "archive"
+version = "1.0.0"
+source = { editable = "services/archive" }
+dependencies = [
+    { name = "boto3" },
+    { name = "shop-common" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "boto3", specifier = ">=1.40" },
+    { name = "shop-common", editable = "libs/shop_common" },
 ]
 
 [[package]]
@@ -652,6 +668,7 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "archive" },
     { name = "assistant" },
     { name = "asyncpg-stubs" },
     { name = "catalog" },
@@ -672,6 +689,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "archive", editable = "services/archive" },
     { name = "assistant", editable = "services/assistant" },
     { name = "asyncpg-stubs", specifier = ">=0.30" },
     { name = "catalog", editable = "services/catalog" },

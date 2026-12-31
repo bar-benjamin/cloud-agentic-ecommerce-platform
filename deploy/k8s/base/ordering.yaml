@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ordering
+  labels: { defaults: service }
+spec:
+  selector:
+    matchLabels: { app: ordering }
+  template:
+    metadata:
+      labels: { app: ordering }
+    spec:
+      initContainers:
+        - name: migrate
+          image: migrations
+          args: ["--migrations-dir", "/migrations/ordering", "--migration-lock", "--no-dump-schema", "--wait", "migrate"]
+          envFrom: [{ secretRef: { name: ordering } }]
+      containers:
+        - name: app
+          image: ordering
+          envFrom:
+            - configMapRef: { name: settings }
+            - secretRef: { name: ordering }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ordering
+spec:
+  selector: { app: ordering }
+  ports: [{ port: 8000 }]

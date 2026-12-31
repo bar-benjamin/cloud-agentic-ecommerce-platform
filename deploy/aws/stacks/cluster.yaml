@@ -1,0 +1,126 @@
+Description: The Kubernetes cluster and its machines.
+
+Parameters:
+  KubernetesVersion:
+    Type: String
+    Default: "1.36"
+  MachineType:
+    Type: String
+    Default: t3.large
+
+Resources:
+  ClusterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: eks.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSClusterPolicy"]
+
+  Cluster:
+    Type: AWS::EKS::Cluster
+    Properties:
+      Name: ecommerce
+      Version: !Ref KubernetesVersion
+      RoleArn: !GetAtt ClusterRole.Arn
+      # Kubernetes access follows IAM. Whoever creates this stack is the first administrator.
+      AccessConfig:
+        AuthenticationMode: API
+        BootstrapClusterCreatorAdminPermissions: true
+      ResourcesVpcConfig:
+        SubnetIds: !Split [",", !ImportValue ecommerce-public-subnets]
+      # A version past its support date is updated and not billed six times as much.
+      UpgradePolicy: { SupportType: STANDARD }
+
+  MachineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKSWorkerNodePolicy"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEKS_CNI_Policy"
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonEC2ContainerRegistryPullOnly"
+
+  Machines:
+    Type: AWS::EKS::Nodegroup
+    Properties:
+      ClusterName: !Ref Cluster
+      NodeRole: !GetAtt MachineRole.Arn
+      Subnets: !Split [",", !ImportValue ecommerce-public-subnets]
+      InstanceTypes: [!Ref MachineType]
+      ScalingConfig: { MinSize: 2, DesiredSize: 2, MaxSize: 4 }
+
+  # Gives each service its own AWS permissions instead of sharing the machine's.
+  PodIdentity:
+    Type: AWS::EKS::Addon
+    Properties: { ClusterName: !Ref Cluster, AddonName: eks-pod-identity-agent }
+
+  # Measures processor use, which the autoscalers read.
+  MetricsServer:
+    Type: AWS::EKS::Addon
+    DependsOn: Machines
+    Properties: { ClusterName: !Ref Cluster, AddonName: metrics-server }
+
+  # Creates the disk Kafka keeps its messages on.
+  Disks:
+    Type: AWS::EKS::Addon
+    DependsOn: [Machines, PodIdentity]
+    Properties:
+      ClusterName: !Ref Cluster
+      AddonName: aws-ebs-csi-driver
+      PodIdentityAssociations:
+        - { ServiceAccount: ebs-csi-controller-sa, RoleArn: !GetAtt DisksRole.Arn }
+
+  DisksRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: pods.eks.amazonaws.com }
+            Action: [sts:AssumeRole, sts:TagSession]
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
+
+  # Sends every container's log to CloudWatch.
+  Logs:
+    Type: AWS::EKS::Addon
+    DependsOn: [Machines, PodIdentity, LogGroup]
+    Properties:
+      ClusterName: !Ref Cluster
+      AddonName: amazon-cloudwatch-observability
+      PodIdentityAssociations:
+        - { ServiceAccount: cloudwatch-agent, RoleArn: !GetAtt LogsRole.Arn }
+
+  LogsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: pods.eks.amazonaws.com }
+            Action: [sts:AssumeRole, sts:TagSession]
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/CloudWatchAgentServerPolicy"]
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: /aws/containerinsights/ecommerce/application
+      RetentionInDays: 14
+
+Outputs:
+  SecurityGroup:
+    Value: !GetAtt Cluster.ClusterSecurityGroupId
+    Export: { Name: ecommerce-cluster-security-group }

@@ -1,0 +1,14 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: archive
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          volumeMounts:
+            - { name: archive, mountPath: /data }
+      volumes:
+        - name: archive
+          persistentVolumeClaim: { claimName: archive }

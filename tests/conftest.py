@@ -118,13 +118,13 @@ def admin(sign_in: Callable[..., Client]) -> Client:
 
 @pytest.fixture
 def new_product(admin: Client) -> Callable[..., Awaitable[Json]]:
-    async def create(stock: int = 10, price_cents: int = 2599) -> Json:
+    async def create(stock: int = 10, price_cents: int = 2599, category: str = "jackets") -> Json:
         product: Json = await admin.ok(
             "POST",
             "/products",
             json={
                 "name": "Trail jacket",
-                "category": "jackets",
+                "category": category,
                 "price_cents": price_cents,
                 "stock": stock,
                 "attributes": {"waterproof": True, "weight_grams": 310},

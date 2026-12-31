@@ -1,0 +1,44 @@
+# In place of Amazon Bedrock. The second container downloads the models once, then sleeps.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: models
+spec:
+  # The old pod has to let go of the volume first.
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: models }
+  template:
+    metadata:
+      labels: { app: models }
+    spec:
+      containers:
+        - name: models
+          image: docker/model-runner:v1.2.11
+          ports: [{ containerPort: 12434 }]
+          resources:
+            requests: { cpu: 250m, memory: 1Gi }
+            limits: { memory: 6Gi }
+          volumeMounts:
+            - { name: models, mountPath: /models }
+        - name: pull
+          image: docker/model-runner:v1.2.11
+          command: ["sh", "-c", "sh /setup/pull.sh $CHAT_MODEL $EMBEDDING_MODEL && exec sleep infinity"]
+          envFrom: [{ configMapRef: { name: settings } }]
+          volumeMounts:
+            - { name: setup, mountPath: /setup }
+      volumes:
+        - name: models
+          persistentVolumeClaim: { claimName: models }
+        - name: setup
+          configMap: { name: model-setup }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: models
+spec:
+  # Reachable before it is ready, because the download asks it by name.
+  publishNotReadyAddresses: true
+  selector: { app: models }
+  ports: [{ port: 12434 }]

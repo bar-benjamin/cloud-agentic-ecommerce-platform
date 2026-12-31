@@ -1,0 +1,21 @@
+# The same platform on EKS, with RDS, S3 and Bedrock in place of the local stand-ins.
+# aws/release.sh fills in REGISTRY, ARCHIVE and RELEASE.
+resources:
+  - ../base
+  - identities.yaml
+patches:
+  - path: settings.yaml
+  - path: gateway.yaml
+  - path: use-identities.yaml
+images:
+  - { name: gateway, newName: REGISTRY/ecommerce/gateway, newTag: RELEASE }
+  - { name: identity, newName: REGISTRY/ecommerce/identity, newTag: RELEASE }
+  - { name: catalog, newName: REGISTRY/ecommerce/catalog, newTag: RELEASE }
+  - { name: ordering, newName: REGISTRY/ecommerce/ordering, newTag: RELEASE }
+  - { name: payments, newName: REGISTRY/ecommerce/payments, newTag: RELEASE }
+  - { name: notifications, newName: REGISTRY/ecommerce/notifications, newTag: RELEASE }
+  - { name: toolbox, newName: REGISTRY/ecommerce/toolbox, newTag: RELEASE }
+  - { name: assistant, newName: REGISTRY/ecommerce/assistant, newTag: RELEASE }
+  - { name: archive, newName: REGISTRY/ecommerce/archive, newTag: RELEASE }
+  - { name: migrations, newName: REGISTRY/ecommerce/migrations, newTag: RELEASE }
+  - { name: reports, newName: REGISTRY/ecommerce/reports, newTag: RELEASE }

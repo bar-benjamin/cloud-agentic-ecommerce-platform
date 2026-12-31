@@ -34,6 +34,8 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
+        # Numbers and names a log search or a metric can use, given as extra={"facts": {...}}
+        entry |= getattr(record, "facts", {})
         if record.exc_info:
             entry["exception"] = self.formatException(record.exc_info)
         return json.dumps(entry)
@@ -84,5 +86,10 @@ class RequestContextMiddleware:
         finally:
             if not scope["path"].startswith("/health"):
                 elapsed = (time.perf_counter() - started) * 1000
-                logger.info("%s %s %d %.1fms", scope["method"], scope["path"], status, elapsed)
+                logger.info(
+                    "%s %s",
+                    scope["method"],
+                    scope["path"],
+                    extra={"facts": {"status": status, "duration_ms": round(elapsed, 1)}},
+                )
             correlation_id.reset(token)

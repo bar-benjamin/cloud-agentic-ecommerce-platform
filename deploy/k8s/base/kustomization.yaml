@@ -1,0 +1,19 @@
+# Everything that is the same on a laptop and on AWS.
+resources:
+  - settings.yaml
+  - gateway.yaml
+  - identity.yaml
+  - catalog.yaml
+  - ordering.yaml
+  - payments.yaml
+  - notifications.yaml
+  - toolbox.yaml
+  - assistant.yaml
+  - archive.yaml
+  - scaling.yaml
+  - kafka.yaml
+  - redis.yaml
+  - sales-report.yaml
+patches:
+  - path: service-defaults.yaml
+    target: { kind: Deployment, labelSelector: defaults=service }

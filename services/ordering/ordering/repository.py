@@ -8,7 +8,7 @@ from ordering.schemas import Line, Order, OrderStatus
 from shop_common.auth import User
 from shop_common.postgres import Connection
 
-_LINE_COLUMNS = "product_id, name, unit_price_cents, currency, quantity"
+_LINE_COLUMNS = "product_id, name, category, unit_price_cents, currency, quantity"
 
 
 class CartRepository:
@@ -25,10 +25,12 @@ class CartRepository:
     async def set_item(self, user_id: UUID, product: CatalogProduct, quantity: int) -> None:
         await self._connection.execute(
             """
-            INSERT INTO cart_items (user_id, product_id, name, unit_price_cents, currency, quantity)
-            VALUES ($1, $2, $3, $4, $5, $6)
+            INSERT INTO cart_items
+                (user_id, product_id, name, category, unit_price_cents, currency, quantity)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             ON CONFLICT (user_id, product_id) DO UPDATE
             SET name = excluded.name,
+                category = excluded.category,
                 unit_price_cents = excluded.unit_price_cents,
                 currency = excluded.currency,
                 quantity = excluded.quantity
@@ -36,6 +38,7 @@ class CartRepository:
             user_id,
             product.id,
             product.name,
+            product.category,
             product.price_cents,
             product.currency,
             quantity,
@@ -95,12 +98,16 @@ class OrderRepository:
             lines[0].currency,
         )
         await self._connection.executemany(
-            f"INSERT INTO order_lines (order_id, {_LINE_COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)",  # noqa: S608
+            f"""
+            INSERT INTO order_lines (order_id, {_LINE_COLUMNS})
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            """,  # noqa: S608
             [
                 (
                     order_id,
                     line.product_id,
                     line.name,
+                    line.category,
                     line.unit_price_cents,
                     line.currency,
                     line.quantity,

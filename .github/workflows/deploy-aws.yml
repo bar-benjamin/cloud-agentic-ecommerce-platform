@@ -1,0 +1,32 @@
+name: Deploy to AWS
+
+# Only ever started by hand, after deploy/aws/up.sh has created the cluster. There is no AWS key
+# in GitHub: AWS trusts this repository and gives the job a role for one hour.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: A commit to release. Empty means the newest one. An older one is a rollback.
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: deploy-aws
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: aws
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release || github.sha }}
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - run: aws eks update-kubeconfig --name ecommerce
+      - run: deploy/aws/release.sh "$(git rev-parse --short HEAD)"

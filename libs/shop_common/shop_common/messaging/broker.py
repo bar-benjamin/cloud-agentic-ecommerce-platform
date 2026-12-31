@@ -207,11 +207,13 @@ class Consumer:
             handle = self._handlers.parse(incoming)
             await handle()
         except MalformedMessage:
-            logger.exception("Message can never succeed, moving it to %s", self._dead_letter_topic)
+            logger.exception("Message can never succeed")
             await self._forward(incoming, self._dead_letter_topic)
         except Exception:
-            logger.exception("Message from %s failed, moving it to %s", incoming.topic, next_topic)
+            logger.exception("Message from %s failed", incoming.topic)
             await self._forward(incoming, next_topic)
 
     async def _forward(self, incoming: ConsumerRecord, topic: str) -> None:
         await self._producer.send_and_wait(topic, incoming.value, headers=list(incoming.headers))
+        dead = int(topic == self._dead_letter_topic)
+        logger.warning("Moved the message to %s", topic, extra={"facts": {"dead_letters": dead}})

@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+data:
+  MODEL_PROVIDER: bedrock
+  CHAT_MODEL: us.amazon.nova-lite-v1:0
+  EMBEDDING_MODEL: amazon.titan-embed-text-v2:0
+  ARCHIVE_URL: s3://ARCHIVE/order-events
+  # Spark calls the same bucket s3a.
+  EVENTS_URL: s3a://ARCHIVE/order-events
+  REPORT_URL: s3a://ARCHIVE/sales

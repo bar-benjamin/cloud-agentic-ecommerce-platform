@@ -1,0 +1,20 @@
+# The names that permissions.yaml gives AWS permissions to.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: assistant
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: toolbox
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: archive
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sales-report

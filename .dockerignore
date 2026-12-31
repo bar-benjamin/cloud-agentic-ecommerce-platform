@@ -1,8 +1,8 @@
-.git
-.venv
+# Only what an image needs. Everything else would make builds slower and secrets easier to leak.
+*
+!pyproject.toml
+!uv.lock
+!libs
+!services
+!reports
 **/__pycache__
-**/.pytest_cache
-.env
-*.pem
-tests
-.secrets

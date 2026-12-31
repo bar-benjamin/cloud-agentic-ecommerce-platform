@@ -1,0 +1,33 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: assistant
+spec:
+  template:
+    spec: { serviceAccountName: assistant }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: toolbox
+spec:
+  template:
+    spec: { serviceAccountName: toolbox }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: archive
+spec:
+  template:
+    spec: { serviceAccountName: archive }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sales-report
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec: { serviceAccountName: sales-report }

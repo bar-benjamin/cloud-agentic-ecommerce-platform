@@ -121,6 +121,23 @@ services:
       toolbox: { condition: service_healthy }
       redis: { condition: service_healthy }
 
+  archive:
+    <<: *service
+    build: { context: ., args: { SERVICE: archive } }
+    environment:
+      <<: *environment
+      ARCHIVE_URL: file:///data/order-events
+    volumes: ["archive:/data"]
+    depends_on:
+      kafka: { condition: service_healthy }
+
+  # Not started with the rest. "make report" runs it once.
+  report:
+    profiles: [report]
+    build: { context: ., dockerfile: reports/Dockerfile, target: local }
+    command: ["/reports/sales.py", "/data/order-events", "/data/sales"]
+    volumes: ["archive:/data"]
+
   migrate-identity:
     <<: *migration
     environment:
@@ -233,4 +250,5 @@ secrets:
 volumes:
   postgres-data:
   kafka-data:
+  archive:
   models:

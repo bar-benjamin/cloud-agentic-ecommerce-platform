@@ -28,6 +28,10 @@ class PricedStockLine(StockLine):
     unit_price_cents: int = Field(ge=0)
 
 
+class SoldLine(PricedStockLine):
+    category: str
+
+
 # Commands
 
 
@@ -123,6 +127,9 @@ class OrderEvent(Message):
     email: str
     total_cents: int
     currency: str
+    # Optional, because events from before the sales report don't have them.
+    ordered_at: datetime | None = None
+    lines: list[SoldLine] = []
 
 
 class OrderPaid(OrderEvent):

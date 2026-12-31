@@ -1,0 +1,78 @@
+name: CI
+
+# Everything here runs on GitHub's own machines, for free and without an AWS account.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint and types
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked
+      - run: make check
+      - name: Check the AWS templates
+        run: uvx cfn-lint==1.64.0 -- deploy/aws/stacks/*.yaml
+      - name: Check the shell scripts
+        run: shellcheck --external-sources deploy/*.sh deploy/*/*.sh deploy/*/*/*.sh scripts/*.sh
+
+  compose:
+    name: Tests and evals
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - run: make setup
+      - run: make up
+      - run: make test
+      - run: make seed
+      - name: Wait for the search index
+        run: scripts/wait_for_index.sh
+      # A worse prompt or a worse search fails here, like a broken test does.
+      - run: make evals
+      - name: Show the logs when something failed
+        if: failure()
+        run: docker compose logs --tail 200
+
+  kubernetes:
+    name: Release on a real cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - run: make setup
+      - run: deploy/k8s/local/up.sh v1
+      # The other job tests the model. Here it would only take the processor from the shop.
+      - run: kubectl scale deployment models --replicas 0
+      - run: deploy/k8s/local/metrics-server.sh
+      - name: Release again while people are shopping
+        run: |
+          uv run scripts/load_test.py --shoppers 10 --seconds 150 &
+          test=$!
+          sleep 10
+          deploy/k8s/local/up.sh v2
+          wait $test
+      - name: Show that the autoscalers can measure
+        run: |
+          kubectl wait horizontalpodautoscaler --all --for condition=ScalingActive --timeout 180s
+          kubectl get horizontalpodautoscaler
+      - name: Calculate the sales report
+        run: |
+          kubectl create job report-now --from cronjob/sales-report
+          kubectl wait job/report-now --for condition=complete --timeout 300s
+      - name: Show the cluster when something failed
+        if: failure()
+        run: kubectl get pods,events --sort-by .metadata.creationTimestamp

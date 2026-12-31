@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notifications
+  labels: { defaults: service }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: notifications }
+  template:
+    metadata:
+      labels: { app: notifications }
+    spec:
+      initContainers:
+        - name: migrate
+          image: migrations
+          args: ["--migrations-dir", "/migrations/notifications", "--migration-lock", "--no-dump-schema", "--wait", "migrate"]
+          envFrom: [{ secretRef: { name: notifications } }]
+      containers:
+        - name: app
+          image: notifications
+          envFrom:
+            - configMapRef: { name: settings }
+            - secretRef: { name: notifications }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notifications
+spec:
+  selector: { app: notifications }
+  ports: [{ port: 8000 }]

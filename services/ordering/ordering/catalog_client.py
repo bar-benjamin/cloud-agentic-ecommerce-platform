@@ -10,6 +10,7 @@ from shop_common.errors import DependencyUnavailable, NotFound
 class CatalogProduct:
     id: UUID
     name: str
+    category: str
     price_cents: int
     currency: str
 
@@ -28,4 +29,10 @@ class CatalogClient:
         except httpx.HTTPError as error:
             raise DependencyUnavailable("The catalog is not answering, try again soon") from error
         body = response.json()
-        return CatalogProduct(UUID(body["id"]), body["name"], body["price_cents"], body["currency"])
+        return CatalogProduct(
+            id=UUID(body["id"]),
+            name=body["name"],
+            category=body["category"],
+            price_cents=body["price_cents"],
+            currency=body["currency"],
+        )

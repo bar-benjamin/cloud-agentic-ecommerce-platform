@@ -1,10 +1,17 @@
 # Cloud Agentic E-Commerce Platform
 
-An online shop made of seven services, with a shopping agent that can search, answer and prepare an order. An order survives crashes, broker outages and repeated messages without overselling or charging twice. The agent can propose anything, but only the shopper can say yes.
+An online shop made of eight services, with a shopping agent that can search, answer and prepare an order. An order survives crashes, broker outages and repeated messages without overselling or charging twice. The agent can propose anything, but only the shopper can say yes.
 
-This branch is stage 2 of 3: the platform and its agent. Stage 3 runs everything on Kubernetes.
+Everything runs on your own computer, offline and for free: with Docker Compose, or on a local Kubernetes cluster. The language model is a small open one. The same code has a second setting for AWS, with EKS, RDS, S3 and Bedrock.
 
-Everything runs on your own computer, offline and for free. The language model is a small open one. Amazon Bedrock is a second setting behind the same code.
+| Branch | What it adds |
+| --- | --- |
+| [`stage-1-ecommerce`](../../tree/stage-1-ecommerce) | The shop: five services, a gateway and a checkout that survives failures |
+| [`stage-2-agentic`](../../tree/stage-2-agentic) | The shopping agent, its MCP server, and the evals that measure them |
+| [`stage-3-cloud`](../../tree/stage-3-cloud) | Kubernetes, the sales report, monitoring, CI, and everything for AWS |
+| `main` | All three |
+
+What has really run: everything local, on a laptop-sized machine and in GitHub Actions. **What has never run: everything on AWS.** The AWS templates pass AWS's own linter, and that is all.
 
 The architecture and design decisions are mine. The code was written with AI assistance.
 
@@ -16,7 +23,9 @@ The architecture and design decisions are mine. The code was written with AI ass
 | AI | LangChain agent, MCP server, RAG with pgvector, Amazon Bedrock or a free local LLM |
 | Quality | uv, ruff, mypy strict, pytest |
 | Edge and cache | FastAPI gateway, Redis |
-| Delivery | Docker, Docker Compose |
+| Reports | Spark, Parquet |
+| Delivery | Docker, Docker Compose, Kubernetes, GitHub Actions |
+| Cloud | AWS: EKS, RDS, S3, ECR, Bedrock, CloudWatch, CloudFormation |
 
 ### Architecture
 ![architecture](images/architecture.png)
@@ -38,7 +47,7 @@ The whole API is described in [`docs/openapi.yaml`](docs/openapi.yaml). Paste it
 
 ## Overview
 
-An end-to-end e-commerce platform built from seven microservices with Python 3.13 and FastAPI, and started with Docker Compose. It covers user accounts, the product catalog with reviews, carts, orders, payments, email notifications and a shopping agent.
+An end-to-end e-commerce platform built from eight microservices with Python 3.13 and FastAPI. It covers user accounts, the product catalog with reviews, carts, orders, payments, email notifications, a shopping agent and a daily sales report.
 
 The shop itself uses HTTP between services in two cases only: to fetch the public keys that verify tokens, and to look up a product when it goes into the cart. Everything after checkout travels through Kafka, so a shopper can place an order while the catalog or payments service is down. The order finishes when the service is back.
 
@@ -52,7 +61,9 @@ The shop itself uses HTTP between services in two cases only: to fetch the publi
 8. `LangChain` - runs the agent: it asks the model, runs the tools it wants and asks again; every step is saved in PostgreSQL, so any copy of the service can continue a conversation
 9. `MCP` - the Model Context Protocol; the toolbox service offers the shop's tools over it, to our agent and to any other AI client
 10. `Language model` - a small open model on your own computer, or Amazon Bedrock; one setting switches between them
-11. `Fake providers` - payments always succeed and emails are written to the log; both sit behind an interface, so a real provider can replace them
+11. `Spark` - a nightly job that turns the archived order events into sales by day and category
+12. `Kubernetes` - two copies of every service but the archive, releases without downtime, more copies under load
+13. `Fake providers` - payments always succeed and emails are written to the log; both sit behind an interface, so a real provider can replace them
 
 ---
 
@@ -154,6 +165,67 @@ These numbers come from the local model, Qwen 3.5 with 2 billion parameters, on 
 
 ---
 
+## How the sales report works
+
+```mermaid
+flowchart LR
+    O[Ordering] -- order.paid, order.cancelled --> K[(Kafka)]
+    K --> A[Archive] -- one file per event --> F[("Files, or S3")]
+    F --> S[Spark job] -- Parquet, one folder per day --> R[("Sales by day<br/>and category")]
+```
+
+Kafka can deliver an event twice. The [archive](services/archive/archive/service.py) names the file after the message, so the second one replaces the first. The [Spark job](reports/sales.py) also counts every order once. A [test](tests/test_reports.py) adds a duplicate on purpose, cancels an order, and compares the report with the orders in the database.
+
+## How it runs on Kubernetes
+
+Plain YAML in [`deploy/k8s`](deploy/k8s): [`base`](deploy/k8s/base) holds what is the same everywhere, [`local`](deploy/k8s/local) and [`aws`](deploy/k8s/aws) hold the differences. What all services share is in one file, [`service-defaults.yaml`](deploy/k8s/base/service-defaults.yaml).
+
+| Problem | Solution |
+| --- | --- |
+| A release must not lose a request | A new pod has to be ready before an old one goes. The old one gets 5 seconds to leave the load balancer and then finishes its work |
+| A bad release | [`release.sh`](deploy/k8s/release.sh) waits for every service and goes back to the last release when one doesn't become ready |
+| Two pods change the tables at the same time | Each pod runs the migrations before it starts, and a database lock lets one go first |
+| A broken database restarts every pod | Only the readiness probe asks the database. The liveness probe asks whether the process answers |
+| Stolen or guessed logins between services | Every service has its own Secret with its own database login |
+| An attacker inside a container | No root, no privileges, a read-only file system |
+
+**Measured** on a 4-core machine, with the cluster, the shoppers and everything else on it: 
+
+| What | Result |
+| --- | --- |
+| A release of all nine services while 10 shoppers buy all the time | 4,894 requests, none failed |
+| Going back to the release before, same load | 61 seconds, 3,722 requests, none failed |
+| A release that can't start, on purpose | It went back by itself after 5 minutes. 8,893 requests in that time, none failed |
+| The database restarts in the middle of a release | The release waited for it and finished |
+| The sales report after all of that | The same 6,874 orders and the same revenue as in the orders table |
+
+The autoscaling needs the metrics server, which `up.sh` leaves out. [GitHub Actions](.github/workflows/ci.yml) installs it and checks that the autoscaler sees the load.
+
+## How it is watched
+
+Every service writes JSON logs, and some lines carry numbers: the time of a request, the age of the oldest unsent message, a dead letter. On AWS, CloudWatch turns those numbers into [metrics, a dashboard and two alarms](deploy/aws/stacks/monitoring.yaml). Locally, [a small script](scripts/metrics.py) shows the same numbers:
+
+```bash
+docker compose logs --no-log-prefix | uv run scripts/metrics.py
+```
+```
+service        requests  failed   p50 ms   p95 ms
+catalog            1187       0      1.7      6.4
+gateway            4386       0     10.0     42.5
+ordering           4239       0      5.2     23.7
+
+Oldest message that waited in an outbox, in seconds
+catalog             0.2
+ordering              0
+payments              0
+
+Dead letters: 0
+```
+
+The two alarms are for a message that waits more than a minute in an outbox, and for a message that failed every retry. Those two cover most of what can go wrong in the checkout, whatever the cause.
+
+---
+
 ### Prerequisites
 - Docker Desktop with 8 GB of memory, and about 10 GB of free disk space
 - [uv](https://docs.astral.sh/uv/)
@@ -252,6 +324,7 @@ curl -X POST http://localhost:8080/api/v1/orders \
     {
       "product_id": "01a2cbbe-3572-7301-9922-908f737af975",
       "name": "Trail jacket",
+      "category": "jackets",
       "unit_price_cents": 12900,
       "currency": "USD",
       "quantity": 2,
@@ -311,6 +384,35 @@ make check   # lint, format and type checks
 make down    # stop everything and keep the data
 ```
 
+**Step 5 - Calculate the sales report**
+
+```bash
+make report
+```
+```
+{"category":"accessories","orders":12,"units":16,"revenue_cents":91100,"day":"2026-12-31"}
+{"category":"backpacks","orders":15,"units":22,"revenue_cents":217800,"day":"2026-12-31"}
+{"category":"boots","orders":12,"units":18,"revenue_cents":185200,"day":"2026-12-31"}
+```
+
+**Step 6 - Run it on Kubernetes**
+
+It needs [kind](https://kind.sigs.k8s.io) and [kubectl](https://kubernetes.io/docs/tasks/tools/), 12 GB of memory for Docker, and port 8080, so stop Compose first.
+
+```bash
+make down
+deploy/k8s/local/up.sh v1     # creates the cluster, builds the images, releases them
+make seed
+
+# In one terminal: shoppers who buy all the time. In another: a new release.
+uv run scripts/load_test.py --shoppers 10 --seconds 120
+deploy/k8s/local/up.sh v2
+
+kubectl create job report-now --from cronjob/sales-report   # tonight's report, now
+deploy/k8s/release.sh local v1                              # go back
+kind delete cluster --name ecommerce                        # remove everything
+```
+
 **Use the shop's tools from Claude Code (optional)**
 
 ```bash
@@ -328,6 +430,19 @@ docker compose -f compose.yaml -f compose.bedrock.yaml up --build --detach --wai
 
 It needs an AWS account with access to the two models named in [`compose.bedrock.yaml`](compose.bedrock.yaml). The index notices the new embedding model and rebuilds itself.
 
+**Run it on AWS (optional, costs money)**
+
+This part has never been run. Read the templates in [`deploy/aws/stacks`](deploy/aws/stacks) first.
+
+```bash
+deploy/aws/up.sh you@example.com   # network, cluster, database, permissions, alarms, first release
+deploy/aws/down.sh                 # removes all of it
+```
+
+It costs about $0.35 an hour in us-east-1 at list prices, so about $250 for a month: the EKS cluster $0.10, two t3.large machines $0.17, the rest for the small database, the load balancer, addresses and disks. Bedrock charges per request. A budget warns by email when a month is heading over $50.
+
+[Deploy to AWS](.github/workflows/deploy-aws.yml) releases from GitHub, and only when someone starts it by hand. GitHub holds no AWS key. AWS trusts this repository's workflow and gives it a role for an hour, after you deploy [`github.yaml`](deploy/aws/stacks/github.yaml) and set the variables `AWS_DEPLOY_ROLE` and `AWS_REGION` in the repository.
+
 #### Services
 
 | Service | Address | Data | Responsibility |
@@ -340,12 +455,13 @@ It needs an AWS account with access to the two models named in [`compose.bedrock
 | `notifications` | `notifications:8000` | PostgreSQL | Emails about orders |
 | `toolbox` | `toolbox:8000` | PostgreSQL with pgvector | MCP server, search index |
 | `assistant` | `assistant:8000` | PostgreSQL, Redis | Shopping agent, conversations |
+| `archive` | `archive:8000` | Files, or S3 | Order events for the sales report |
 | `models` | `localhost:12434` | | [Docker Model Runner](https://docs.docker.com/ai/model-runner/), the free stand-in for Bedrock |
 | `kafka` | `localhost:9092` | | Messages |
 
 Only the `localhost` addresses are reachable from your computer. The rest exist only inside the Compose network.
 
-Every service, the gateway included, is its own package in one uv workspace, with its own dependencies. Token checks, messaging, errors and logging are shared in [`libs/shop_common`](libs/shop_common). One [`Dockerfile`](Dockerfile) builds all eight images.
+Every service, the gateway included, is its own package in one uv workspace, with its own dependencies. Token checks, messaging, errors and logging are shared in [`libs/shop_common`](libs/shop_common). One [`Dockerfile`](Dockerfile) builds all nine images.
 
 #### Endpoints
 
@@ -381,7 +497,10 @@ services/<name>/
 services/gateway/      the entry point: routes and rate limits
 services/toolbox/      the MCP server: tools, search index and store policies
 services/assistant/    the agent: prompt, actions, limits and conversations
-deploy/                database and model setup
+services/archive/      copies order events from Kafka to files
+reports/               the Spark job
+deploy/                Kubernetes, AWS, database and model setup
+.github/workflows/     CI on every push, and a deploy that is started by hand
 data/                  demo products and reviews
 tests/                 checkout, duplicate messages, access control and the approval
 evals/                 questions that measure the search and the agent
@@ -403,18 +522,13 @@ CLAUDE.md              commands and conventions for Claude Code
 - **The toolbox keeps its own copy of names and texts, never of prices.** Prices and stock in answers come from the catalog at that moment.
 - **The local model is small.** It answers simple questions well and misses some harder ones. The safety rules don't depend on it.
 - **The tests script the model.** They let it do the worst it could and check that nothing happens without a yes. That takes seconds and gives the same result every time. The evals use the real model.
-- **Local only.** Kafka and Redis have no password. Redis is reachable only inside the Compose network, and Kafka also from your own computer.
+- **Kafka and Redis stay inside the cluster on AWS too.** That keeps the bill small. One Kafka node also means that a restart pauses the messages. The outbox keeps them until it is back.
+- **The machines on AWS are in public subnets**, without open ports. Hiding them needs a NAT gateway, which costs about $33 a month more.
+- **The report calculates every day again each night.** That is simple and correct for this size. A large shop would calculate only the days that changed.
+- **AWS speaks plain HTTP here**, because a certificate needs a domain.
+- **No passwords inside.** Kafka and Redis have no password. Redis is reachable only inside the Compose network, and Kafka also from your own computer.
 
 #### Future Improvements
-
-- **Cloud and CI/CD**  
-  Kubernetes on AWS, with GitHub Actions for tests, images and releases.
-
-- **Sales reports**  
-  A daily Spark job that turns the order events from Kafka into sales reports.
-
-- **Observability**  
-  CloudWatch logs and metrics, with alerts on dead letters and unsent messages.
 
 - **Unpaid orders**  
   Cancel an order that stays unpaid for too long and give its stock back.

@@ -23,6 +23,7 @@ from shop_common.messaging.contracts import (
     PricedStockLine,
     RefundPayment,
     RestoreStock,
+    SoldLine,
     StockLine,
 )
 from shop_common.messaging.outbox import PostgresOutbox
@@ -116,4 +117,14 @@ def _event_fields(record: OrderRecord) -> dict[str, object]:
         "email": record.email,
         "total_cents": record.order.total_cents,
         "currency": record.order.currency,
+        "ordered_at": record.order.created_at,
+        "lines": [
+            SoldLine(
+                product_id=line.product_id,
+                category=line.category,
+                quantity=line.quantity,
+                unit_price_cents=line.unit_price_cents,
+            )
+            for line in record.order.lines
+        ],
     }

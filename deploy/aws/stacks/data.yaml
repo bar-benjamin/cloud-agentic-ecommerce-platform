@@ -1,0 +1,88 @@
+Description: The database, the archive of order events and the image registry.
+Transform: AWS::LanguageExtensions
+
+Resources:
+  DatabaseSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private subnets
+      SubnetIds: !Split [",", !ImportValue ecommerce-private-subnets]
+
+  DatabaseAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Only the cluster can reach the database
+      VpcId: !ImportValue ecommerce-vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !ImportValue ecommerce-cluster-security-group
+
+  Database:
+    Type: AWS::RDS::DBInstance
+    # This is a project to learn from, so removing it removes its data too. For a real shop these
+    # two lines would say Snapshot.
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      Engine: postgres
+      EngineVersion: "18"
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: "20"
+      StorageType: gp3
+      StorageEncrypted: true
+      DBSubnetGroupName: !Ref DatabaseSubnets
+      VPCSecurityGroups: [!GetAtt DatabaseAccess.GroupId]
+      PubliclyAccessible: false
+      BackupRetentionPeriod: 1
+      MasterUsername: postgres
+      # RDS makes the password and keeps it in Secrets Manager, so nobody ever types it.
+      ManageMasterUserPassword: true
+
+  # Secrets Manager also makes one password for the services' own database logins and one for the shop's first admin.
+  ServicePassword:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: ecommerce/service-db-password
+      GenerateSecretString: { PasswordLength: 40, ExcludePunctuation: true }
+
+  AdminPassword:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: ecommerce/first-admin-password
+      GenerateSecretString: { PasswordLength: 24, ExcludePunctuation: true }
+
+  Archive:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ecommerce-archive-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  Fn::ForEach::Images:
+    - Name
+    - [gateway, identity, catalog, ordering, payments, notifications, toolbox, assistant, archive, migrations, reports]
+    - Images${Name}:
+        Type: AWS::ECR::Repository
+        Properties:
+          RepositoryName: !Sub ecommerce/${Name}
+          ImageTagMutability: IMMUTABLE
+          EmptyOnDelete: true
+          LifecyclePolicy:
+            LifecyclePolicyText: |
+              {"rules": [{"rulePriority": 1, "description": "Keep the last ten releases",
+                "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 10},
+                "action": {"type": "expire"}}]}
+
+Outputs:
+  DatabaseHost:
+    Value: !GetAtt Database.Endpoint.Address
+  DatabasePassword:
+    Value: !GetAtt Database.MasterUserSecret.SecretArn
+  Archive:
+    Value: !Ref Archive
+    Export: { Name: ecommerce-archive }

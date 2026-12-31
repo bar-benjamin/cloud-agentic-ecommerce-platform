@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: archive
+  labels: { defaults: service }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: archive }
+  template:
+    metadata:
+      labels: { app: archive }
+    spec:
+      containers:
+        - name: app
+          image: archive
+          envFrom:
+            - configMapRef: { name: settings }

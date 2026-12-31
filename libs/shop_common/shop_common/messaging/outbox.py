@@ -25,6 +25,7 @@ type Publish = Callable[[OutgoingMessage], Awaitable[None]]
 _BATCH_SIZE = 50
 _IDLE_SECONDS = 0.2
 _MAX_BACKOFF_SECONDS = 10.0
+_REPORT_SECONDS = 30
 _RETENTION = "7 days"
 
 
@@ -89,6 +90,17 @@ class PostgresOutboxStore:
             raise failure
         return len(published)
 
+    async def oldest_waiting_seconds(self) -> float:
+        async with self._pool.acquire() as connection:
+            age = await connection.fetchval(
+                """
+                SELECT extract(epoch FROM clock_timestamp() - min(created_at))
+                FROM outbox
+                WHERE published_at IS NULL
+                """
+            )
+        return round(float(age or 0), 1)
+
     async def delete_old(self) -> None:
         async with self._pool.acquire() as connection:
             await connection.execute(
@@ -135,11 +147,23 @@ async def _clean_up(store: PostgresOutboxStore) -> None:
         await asyncio.sleep(3600)
 
 
+async def _report_age(store: PostgresOutboxStore) -> None:
+    """The best sign of trouble: it grows whenever messages stop going out, whatever the reason."""
+    while True:
+        try:
+            age = await store.oldest_waiting_seconds()
+            logger.info("Outbox checked", extra={"facts": {"outbox_age_seconds": age}})
+        except Exception:
+            logger.exception("Could not check the outbox")
+        await asyncio.sleep(_REPORT_SECONDS)
+
+
 @contextlib.asynccontextmanager
 async def outbox_relay(pool: Pool, publish: Publish) -> AsyncIterator[None]:
     """Publishes waiting messages in the background until the block ends."""
     store = PostgresOutboxStore(pool)
-    tasks = [asyncio.create_task(_relay(store, publish)), asyncio.create_task(_clean_up(store))]
+    jobs = [_relay(store, publish), _clean_up(store), _report_age(store)]
+    tasks = [asyncio.create_task(job) for job in jobs]
     try:
         yield
     finally:

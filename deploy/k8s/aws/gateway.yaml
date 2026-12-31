@@ -1,0 +1,10 @@
+# AWS creates a load balancer for this. Without a domain there is no certificate, so it speaks
+# plain HTTP. Don't use real passwords with it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  annotations: { service.beta.kubernetes.io/aws-load-balancer-type: nlb }
+spec:
+  type: LoadBalancer
+  ports: [{ port: 80, targetPort: 8000 }]

@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: Cloud Agentic E-Commerce Platform API
-  version: 2.0.0
-  description: 'Seven services behind one gateway. Prices are integer cents. Checkout answers 202 at once,
+  version: 3.0.0
+  description: 'Eight services behind one gateway. Prices are integer cents. Checkout answers 202 at once,
     so poll the order until it is `PAID` or `REJECTED`. The assistant answers with server-sent events:
     `token`, `tool`, `proposal`, `answer` and `error`. Other AI clients can use the shop''s tools over
     MCP at `/mcp`.'
@@ -1153,6 +1153,9 @@ components:
         name:
           type: string
           title: Name
+        category:
+          type: string
+          title: Category
         unit_price_cents:
           type: integer
           title: Unit Price Cents
@@ -1170,6 +1173,7 @@ components:
       required:
       - product_id
       - name
+      - category
       - unit_price_cents
       - currency
       - quantity

@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+data:
+  MODEL_PROVIDER: local
+  CHAT_MODEL: ai/qwen3.5:2b
+  EMBEDDING_MODEL: ai/embeddinggemma
+  ARCHIVE_URL: file:///data/order-events
+  EVENTS_URL: file:///data/order-events
+  REPORT_URL: file:///data/sales

@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: toolbox
+  labels: { defaults: service }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: toolbox }
+  template:
+    metadata:
+      labels: { app: toolbox }
+    spec:
+      initContainers:
+        - name: migrate
+          image: migrations
+          args: ["--migrations-dir", "/migrations/toolbox", "--migration-lock", "--no-dump-schema", "--wait", "migrate"]
+          envFrom: [{ secretRef: { name: toolbox } }]
+      containers:
+        - name: app
+          image: toolbox
+          envFrom:
+            - configMapRef: { name: settings }
+            - secretRef: { name: toolbox }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: toolbox
+spec:
+  selector: { app: toolbox }
+  ports: [{ port: 8000 }]

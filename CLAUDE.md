@@ -7,6 +7,8 @@
 - `make test`: end-to-end tests against the running stack.
 - `uv run pytest tests/test_agent.py`: the agent's rules. Needs no containers and takes seconds.
 - `make evals`: measures the search and the agent. Run it after changing the prompt, a tool or the search.
+- `make report`: the Spark job, on the events of the running stack.
+- `deploy/k8s/local/up.sh v1`: everything on a local Kubernetes cluster.
 - `docker compose up --build --detach --wait <service>`: rebuild one service.
 
 ## Where things are
@@ -15,6 +17,7 @@
 - `libs/shop_common`: what services share. No business rules.
 - `services/ordering/ordering/saga.py`: the whole checkout. Read it first.
 - `services/assistant/assistant/agent.py`: the agent. `actions.py` is the part that may change something.
+- `deploy/k8s/base`: Kubernetes, the same for local and AWS. `deploy/aws/stacks`: CloudFormation.
 
 ## Rules
 

@@ -1,0 +1,8 @@
+# kind forwards localhost:8080 to this port.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  type: NodePort
+  ports: [{ port: 8000, nodePort: 30080 }]

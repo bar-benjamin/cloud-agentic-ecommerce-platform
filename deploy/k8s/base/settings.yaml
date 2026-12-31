@@ -1,0 +1,12 @@
+# Nothing secret here. Each service has its own Secret, made by the deploy script.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+data:
+  JWKS_URL: http://identity:8000/.well-known/jwks.json
+  CATALOG_URL: http://catalog:8000
+  ORDERING_URL: http://ordering:8000
+  TOOLBOX_URL: http://toolbox:8000/mcp
+  KAFKA_SERVERS: kafka:19092
+  REDIS_URL: redis://redis:6379/0

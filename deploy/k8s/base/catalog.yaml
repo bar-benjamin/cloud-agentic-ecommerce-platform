@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog
+  labels: { defaults: service }
+spec:
+  selector:
+    matchLabels: { app: catalog }
+  template:
+    metadata:
+      labels: { app: catalog }
+    spec:
+      initContainers:
+        - name: migrate
+          image: migrations
+          args: ["--migrations-dir", "/migrations/catalog", "--migration-lock", "--no-dump-schema", "--wait", "migrate"]
+          envFrom: [{ secretRef: { name: catalog } }]
+      containers:
+        - name: app
+          image: catalog
+          envFrom:
+            - configMapRef: { name: settings }
+            - secretRef: { name: catalog }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog
+spec:
+  selector: { app: catalog }
+  ports: [{ port: 8000 }]

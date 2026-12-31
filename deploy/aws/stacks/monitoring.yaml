@@ -1,0 +1,119 @@
+Description: Turns numbers in the logs into metrics, shows them, and warns by email.
+
+Parameters:
+  Email:
+    Type: String
+  MonthlyBudgetDollars:
+    Type: Number
+    Default: 50
+
+Resources:
+  # The services write one JSON line per request, and one about their outbox every 30 seconds.
+  RequestTime:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/containerinsights/ecommerce/application
+      FilterPattern: "{ $.log_processed.duration_ms = * }"
+      MetricTransformations:
+        - MetricNamespace: Ecommerce
+          MetricName: RequestTime
+          MetricValue: $.log_processed.duration_ms
+          Unit: Milliseconds
+          Dimensions: [{ Key: Service, Value: $.log_processed.service }]
+
+  FailedRequests:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/containerinsights/ecommerce/application
+      FilterPattern: "{ $.log_processed.status >= 500 }"
+      MetricTransformations:
+        - { MetricNamespace: Ecommerce, MetricName: FailedRequests, MetricValue: "1", DefaultValue: 0 }
+
+  OutboxAge:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/containerinsights/ecommerce/application
+      FilterPattern: "{ $.log_processed.outbox_age_seconds = * }"
+      MetricTransformations:
+        - MetricNamespace: Ecommerce
+          MetricName: OutboxAge
+          MetricValue: $.log_processed.outbox_age_seconds
+          Unit: Seconds
+
+  DeadLetters:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: /aws/containerinsights/ecommerce/application
+      FilterPattern: "{ $.log_processed.dead_letters = 1 }"
+      MetricTransformations:
+        - { MetricNamespace: Ecommerce, MetricName: DeadLetters, MetricValue: "1", DefaultValue: 0 }
+
+  Warnings:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription: [{ Protocol: email, Endpoint: !Ref Email }]
+
+  MessagesAreStuck:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A message has waited in an outbox for more than a minute. Look at Kafka first.
+      Namespace: Ecommerce
+      MetricName: OutboxAge
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 60
+      ComparisonOperator: GreaterThanThreshold
+      # No numbers at all is trouble too: then no service is running.
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Warnings]
+      OKActions: [!Ref Warnings]
+
+  MessagesHaveFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A message failed every retry. Fix the cause, then run replay_dead_letters.py.
+      Namespace: Ecommerce
+      MetricName: DeadLetters
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Warnings]
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: ecommerce
+      DashboardBody: !Sub |
+        {"widgets": [
+          {"type": "metric", "width": 12, "height": 6, "x": 0, "y": 0, "properties": {
+            "title": "Request time per service, 95th percentile (ms)", "region": "${AWS::Region}",
+            "metrics": [[{"expression": "SEARCH('{Ecommerce,Service} MetricName=\"RequestTime\"', 'p95', 60)"}]]}},
+          {"type": "metric", "width": 12, "height": 6, "x": 12, "y": 0, "properties": {
+            "title": "Failed requests per minute", "region": "${AWS::Region}", "stat": "Sum", "period": 60,
+            "metrics": [["Ecommerce", "FailedRequests"]]}},
+          {"type": "metric", "width": 12, "height": 6, "x": 0, "y": 6, "properties": {
+            "title": "Oldest message waiting in an outbox (s)", "region": "${AWS::Region}", "stat": "Maximum", "period": 60,
+            "metrics": [["Ecommerce", "OutboxAge"]]}},
+          {"type": "metric", "width": 12, "height": 6, "x": 12, "y": 6, "properties": {
+            "title": "Dead letters", "region": "${AWS::Region}", "stat": "Sum", "period": 300,
+            "metrics": [["Ecommerce", "DeadLetters"]]}}
+        ]}
+
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: ecommerce
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetDollars, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref Email }]

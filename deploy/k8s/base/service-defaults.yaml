@@ -1,0 +1,47 @@
+# What every service has in common. Kustomize adds it to each Deployment with the label above.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: all-services
+spec:
+  revisionHistoryLimit: 5
+  strategy:
+    # A new pod has to be ready before an old one goes, so a release never lowers capacity.
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    spec:
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          ports: [{ containerPort: 8000 }]
+          # Has the app finished starting? The other probes wait for this one.
+          startupProbe:
+            httpGet: { path: /health/ready, port: 8000 }
+            periodSeconds: 2
+            failureThreshold: 60
+          # Can it work now? If not, it gets no requests until it can again.
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 8000 }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          # Is it stuck? Then only a restart helps. It doesn't ask the database, because
+          # restarting every pod can't fix a database.
+          livenessProbe:
+            httpGet: { path: /health/live, port: 8000 }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          lifecycle:
+            # Kubernetes needs a moment to stop sending requests to a pod that is going away.
+            preStop: { sleep: { seconds: 5 } }
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

@@ -1,0 +1,63 @@
+Description: Lets the deploy workflow in GitHub in, without storing an AWS key there.
+
+Parameters:
+  Repository:
+    Type: String
+    Description: owner/name
+
+Resources:
+  GitHub:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: ecommerce-deploy
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHub }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # Only this repository, and only a job that names the "aws" environment.
+                token.actions.githubusercontent.com:sub: !Sub repo:${Repository}:environment:aws
+      Policies:
+        - PolicyName: push-images-and-find-the-cluster
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: ecr:GetAuthorizationToken, Resource: "*" }
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource: !Sub "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/ecommerce/*"
+              - Effect: Allow
+                Action: eks:DescribeCluster
+                Resource: !Sub "arn:${AWS::Partition}:eks:${AWS::Region}:${AWS::AccountId}:cluster/ecommerce"
+
+  # It may change what runs in this one namespace, and nothing else in the cluster.
+  DeployAccess:
+    Type: AWS::EKS::AccessEntry
+    Properties:
+      ClusterName: ecommerce
+      PrincipalArn: !GetAtt DeployRole.Arn
+      AccessPolicies:
+        - PolicyArn: !Sub "arn:${AWS::Partition}:eks::aws:cluster-access-policy/AmazonEKSEditPolicy"
+          AccessScope: { Type: namespace, Namespaces: [default] }
+
+Outputs:
+  DeployRole:
+    Value: !GetAtt DeployRole.Arn

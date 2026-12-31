@@ -1,0 +1,28 @@
+# RDS starts with one empty server. This gives every service its database, and changes nothing
+# when it runs again.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: create-databases
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: psql
+          image: pgvector/pgvector:pg18
+          command: ["sh", "/setup/create-databases.sh"]
+          env:
+            - { name: PGHOST, value: DATABASE_HOST }
+            - { name: PGUSER, value: postgres }
+            - { name: PGSSLMODE, value: require }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: postgres, key: POSTGRES_PASSWORD } }
+            - name: SERVICE_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: postgres, key: SERVICE_DB_PASSWORD } }
+          volumeMounts:
+            - { name: setup, mountPath: /setup }
+      volumes:
+        - name: setup
+          configMap: { name: create-databases }

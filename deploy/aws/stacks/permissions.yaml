@@ -1,0 +1,122 @@
+Description: What each service may do on AWS. A service that isn't here may do nothing.
+
+Resources:
+  AssistantRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: pods.eks.amazonaws.com }
+            Action: [sts:AssumeRole, sts:TagSession]
+      Policies:
+        - PolicyName: write-answers
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/us.amazon.nova-lite-v1:0"
+
+  ToolboxRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: pods.eks.amazonaws.com }
+            Action: [sts:AssumeRole, sts:TagSession]
+      Policies:
+        - PolicyName: make-embeddings
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.titan-embed-text-v2:0"
+
+  ArchiveRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: pods.eks.amazonaws.com }
+            Action: [sts:AssumeRole, sts:TagSession]
+      Policies:
+        - PolicyName: write-events
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/order-events/*"
+                  - { Bucket: !ImportValue ecommerce-archive }
+
+  ReportRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: pods.eks.amazonaws.com }
+            Action: [sts:AssumeRole, sts:TagSession]
+      Policies:
+        - PolicyName: read-events-write-report
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}"
+                  - { Bucket: !ImportValue ecommerce-archive }
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/order-events/*"
+                  - { Bucket: !ImportValue ecommerce-archive }
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/sales*"
+                  - { Bucket: !ImportValue ecommerce-archive }
+
+  Assistant:
+    Type: AWS::EKS::PodIdentityAssociation
+    Properties:
+      ClusterName: ecommerce
+      Namespace: default
+      ServiceAccount: assistant
+      RoleArn: !GetAtt AssistantRole.Arn
+
+  Toolbox:
+    Type: AWS::EKS::PodIdentityAssociation
+    Properties:
+      ClusterName: ecommerce
+      Namespace: default
+      ServiceAccount: toolbox
+      RoleArn: !GetAtt ToolboxRole.Arn
+
+  Archive:
+    Type: AWS::EKS::PodIdentityAssociation
+    Properties:
+      ClusterName: ecommerce
+      Namespace: default
+      ServiceAccount: archive
+      RoleArn: !GetAtt ArchiveRole.Arn
+
+  Report:
+    Type: AWS::EKS::PodIdentityAssociation
+    Properties:
+      ClusterName: ecommerce
+      Namespace: default
+      ServiceAccount: sales-report
+      RoleArn: !GetAtt ReportRole.Arn

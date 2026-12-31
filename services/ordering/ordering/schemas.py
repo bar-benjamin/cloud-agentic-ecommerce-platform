@@ -12,6 +12,7 @@ class Line(BaseModel):
 
     product_id: UUID
     name: str
+    category: str
     unit_price_cents: int
     currency: str
     quantity: int

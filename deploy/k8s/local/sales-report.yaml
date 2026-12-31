@@ -1,0 +1,16 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sales-report
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: report
+              volumeMounts:
+                - { name: archive, mountPath: /data }
+          volumes:
+            - name: archive
+              persistentVolumeClaim: { claimName: archive }

@@ -1,0 +1,27 @@
+# Every night at 01:00 UTC. It calculates all days again, so a late cancellation is never missed.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sales-report
+spec:
+  schedule: "0 1 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001 }
+          containers:
+            - name: report
+              image: reports
+              args: ["/reports/sales.py", "$(EVENTS_URL)", "$(REPORT_URL)"]
+              env:
+                - name: EVENTS_URL
+                  valueFrom: { configMapKeyRef: { name: settings, key: EVENTS_URL } }
+                - name: REPORT_URL
+                  valueFrom: { configMapKeyRef: { name: settings, key: REPORT_URL } }
+              resources:
+                requests: { cpu: 250m, memory: 1Gi }
+                limits: { memory: 2Gi }

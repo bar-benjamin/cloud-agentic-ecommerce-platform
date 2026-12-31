@@ -1,0 +1,28 @@
+# The whole platform on this computer: its own PostgreSQL, the free model, files instead of S3.
+resources:
+  - ../base
+  - postgres.yaml
+  - models.yaml
+  - storage.yaml
+configMapGenerator:
+  - name: postgres-setup
+    files: [../../postgres/create-databases.sh]
+  - name: model-setup
+    files: [../../models/pull.sh]
+patches:
+  - path: settings.yaml
+  - path: archive.yaml
+  - path: sales-report.yaml
+  - path: gateway.yaml
+images:
+  - { name: gateway, newName: ecommerce/gateway, newTag: RELEASE }
+  - { name: identity, newName: ecommerce/identity, newTag: RELEASE }
+  - { name: catalog, newName: ecommerce/catalog, newTag: RELEASE }
+  - { name: ordering, newName: ecommerce/ordering, newTag: RELEASE }
+  - { name: payments, newName: ecommerce/payments, newTag: RELEASE }
+  - { name: notifications, newName: ecommerce/notifications, newTag: RELEASE }
+  - { name: toolbox, newName: ecommerce/toolbox, newTag: RELEASE }
+  - { name: assistant, newName: ecommerce/assistant, newTag: RELEASE }
+  - { name: archive, newName: ecommerce/archive, newTag: RELEASE }
+  - { name: migrations, newName: ecommerce/migrations, newTag: RELEASE }
+  - { name: reports, newName: ecommerce/reports, newTag: RELEASE }
