@@ -6,14 +6,16 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from catalog.schemas import (
     AdjustStockRequest,
     CreateProductRequest,
+    CreateReviewRequest,
     Product,
     ProductPage,
     ProductQuery,
+    Review,
     StockLevel,
     UpdateProductRequest,
 )
 from catalog.service import CatalogService
-from shop_common.auth import AdminUser
+from shop_common.auth import AdminUser, CurrentUser
 
 router = APIRouter(prefix="/api/v1/products", tags=["products"])
 
@@ -64,3 +66,17 @@ async def adjust_stock(
 ) -> StockLevel:
     stock = await service.adjust_stock(product_id, body.delta)
     return StockLevel(product_id=product_id, stock=stock)
+
+
+@router.post("/{product_id}/reviews", status_code=status.HTTP_201_CREATED)
+async def add_review(
+    product_id: UUID, body: CreateReviewRequest, service: Service, user: CurrentUser
+) -> Review:
+    return await service.add_review(product_id, user.id, body)
+
+
+@router.get("/{product_id}/reviews")
+async def list_reviews(
+    product_id: UUID, service: Service, limit: Annotated[int, Query(ge=1, le=100)] = 20
+) -> list[Review]:
+    return await service.list_reviews(product_id, limit)

@@ -45,10 +45,13 @@ async def remove_cart_item(product_id: UUID, user: CurrentUser, carts: Carts) ->
 
 @order_router.post("", status_code=status.HTTP_202_ACCEPTED)
 async def check_out(
-    user: CurrentUser, orders: Orders, idempotency_key: Annotated[UUID, Header()]
+    user: CurrentUser,
+    orders: Orders,
+    idempotency_key: Annotated[UUID, Header()],
+    expected_total_cents: Annotated[int | None, Header()] = None,
 ) -> Order:
     """Accepts the order and returns at once. Poll the order to see how it ends."""
-    return await orders.check_out(user, idempotency_key)
+    return await orders.check_out(user, idempotency_key, expected_total_cents)
 
 
 @order_router.get("")

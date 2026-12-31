@@ -9,10 +9,13 @@ from payments.routes import router
 from payments.service import PaymentService
 from shop_common.auth import TokenVerifier
 from shop_common.messaging.broker import Broker
+from shop_common.messaging.contracts import Message, PaymentRefunded, PaymentSucceeded
 from shop_common.messaging.outbox import outbox_relay
 from shop_common.observability import configure_logging
 from shop_common.postgres import create_pool
 from shop_common.web import create_app, create_http_client
+
+PUBLISHES: list[type[Message]] = [PaymentSucceeded, PaymentRefunded]
 
 
 @asynccontextmanager
@@ -22,7 +25,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with (
         create_http_client() as http,
         create_pool(str(settings.database_url), settings.database_pool_size) as pool,
-        Broker(settings.kafka_servers) as broker,
+        Broker(settings.kafka_servers, PUBLISHES) as broker,
     ):
         service = PaymentService(pool, FakePaymentProvider())
         app.state.service = service

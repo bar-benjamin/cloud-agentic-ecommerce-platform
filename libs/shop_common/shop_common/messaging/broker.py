@@ -9,7 +9,7 @@ service's dead-letter topic.
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from functools import partial
 from itertools import pairwise
@@ -76,8 +76,9 @@ class Handlers:
 
 
 class Broker:
-    def __init__(self, servers: str) -> None:
+    def __init__(self, servers: str, publishes: Sequence[type[Message]] = ()) -> None:
         self._servers = servers
+        self._topics = [message.type for message in publishes]
         # "all" means a send returns only after Kafka has stored the message.
         self._producer = AIOKafkaProducer(
             bootstrap_servers=servers,
@@ -86,6 +87,8 @@ class Broker:
         )
 
     async def __aenter__(self) -> Self:
+        # Created here and not by the reader, so we can publish before anyone reads.
+        await create_topics(self._servers, [_topic(name) for name in self._topics])
         await self._producer.start()
         return self
 
@@ -93,7 +96,6 @@ class Broker:
         await self._producer.stop()
 
     async def publish(self, message: OutgoingMessage) -> None:
-        """Raises when the topic doesn't exist yet, so the message stays in the outbox."""
         await self._producer.send_and_wait(
             message.type,
             message.body.encode(),
@@ -107,6 +109,23 @@ class Broker:
 
     def consumer(self, group: str, handlers: Handlers) -> "Consumer":
         return Consumer(self._servers, self._producer, group, handlers)
+
+
+def _topic(name: str) -> NewTopic:
+    return NewTopic(name, _PARTITIONS, replication_factor=1)
+
+
+async def create_topics(servers: str, topics: list[NewTopic]) -> None:
+    """Topics that already exist stay as they are."""
+    admin = AIOKafkaAdminClient(bootstrap_servers=servers)
+    await admin.start()
+    try:
+        response = await admin.create_topics(topics)
+    finally:
+        await admin.close()
+    for topic, code, _ in response.topic_errors:
+        if code not in (NoError.errno, TopicAlreadyExistsError.errno):
+            raise for_code(code)(f"Could not create topic {topic}")
 
 
 class Consumer:
@@ -129,7 +148,10 @@ class Consumer:
         self._in_flight: set[asyncio.Task[None]] = set()
 
     async def __aenter__(self) -> Self:
-        await self._create_topics()
+        # Kafka deletes messages after a week. Dead letters stay until someone looks at them.
+        dead_letters = NewTopic(self._dead_letter_topic, 1, 1, topic_configs={"retention.ms": "-1"})
+        names = [*self._handlers.types, *self._retry_topics]
+        await create_topics(self._servers, [*(_topic(name) for name in names), dead_letters])
         steps = [*self._retry_topics, self._dead_letter_topic]
         self._start_reading(self._group, self._handlers.types, delay=0, next_topic=steps[0])
         for delay, (topic, next_topic) in zip(RETRY_DELAYS_SECONDS, pairwise(steps), strict=True):
@@ -143,24 +165,6 @@ class Consumer:
         await asyncio.gather(*self._readers, return_exceptions=True)
         if self._in_flight:
             await asyncio.wait(self._in_flight, timeout=_SHUTDOWN_TIMEOUT_SECONDS)
-
-    async def _create_topics(self) -> None:
-        topics = [
-            NewTopic(name, _PARTITIONS, replication_factor=1)
-            for name in [*self._handlers.types, *self._retry_topics]
-        ]
-        # Kafka deletes messages after a week. Dead letters stay until someone looks at them.
-        keep_forever = {"retention.ms": "-1"}
-        topics.append(NewTopic(self._dead_letter_topic, 1, 1, topic_configs=keep_forever))
-        admin = AIOKafkaAdminClient(bootstrap_servers=self._servers)
-        await admin.start()
-        try:
-            response = await admin.create_topics(topics)
-        finally:
-            await admin.close()
-        for topic, code, _ in response.topic_errors:
-            if code not in (NoError.errno, TopicAlreadyExistsError.errno):
-                raise for_code(code)(f"Could not create topic {topic}")
 
     def _start_reading(self, group: str, topics: list[str], delay: int, next_topic: str) -> None:
         self._readers.append(asyncio.create_task(self._read(group, topics, delay, next_topic)))

@@ -10,10 +10,30 @@ from ordering.saga_handlers import SagaHandlers
 from ordering.service import CartService, OrderService
 from shop_common.auth import TokenVerifier
 from shop_common.messaging.broker import Broker
+from shop_common.messaging.contracts import (
+    ChargePayment,
+    DeductStock,
+    Message,
+    OrderCancelled,
+    OrderPaid,
+    OrderRejected,
+    RefundPayment,
+    RestoreStock,
+)
 from shop_common.messaging.outbox import outbox_relay
 from shop_common.observability import configure_logging
 from shop_common.postgres import create_pool
 from shop_common.web import create_app, create_http_client
+
+PUBLISHES: list[type[Message]] = [
+    DeductStock,
+    RestoreStock,
+    ChargePayment,
+    RefundPayment,
+    OrderPaid,
+    OrderRejected,
+    OrderCancelled,
+]
 
 
 @asynccontextmanager
@@ -23,7 +43,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with (
         create_http_client() as http,
         create_pool(str(settings.database_url), settings.database_pool_size) as pool,
-        Broker(settings.kafka_servers) as broker,
+        Broker(settings.kafka_servers, PUBLISHES) as broker,
     ):
         app.state.carts = CartService(pool, CatalogClient(http, settings.catalog_url))
         app.state.orders = OrderService(pool)

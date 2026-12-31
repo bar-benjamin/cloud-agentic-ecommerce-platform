@@ -1,0 +1,23 @@
+# Amazon Bedrock in place of the local model. AWS charges for every request.
+#   eval "$(aws configure export-credentials --format env)"
+#   docker compose -f compose.yaml -f compose.bedrock.yaml up --build --detach --wait
+services:
+  assistant:
+    environment: &bedrock
+      MODEL_PROVIDER: bedrock
+      CHAT_MODEL: us.amazon.nova-lite-v1:0
+      EMBEDDING_MODEL: amazon.titan-embed-text-v2:0
+      AWS_REGION: us-east-1
+      # Taken from your shell, so no key is ever written into this repository.
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
+
+  toolbox:
+    environment: *bedrock
+    depends_on: !override
+      migrate-toolbox: { condition: service_completed_successfully }
+      kafka: { condition: service_healthy }
+
+  models: { profiles: [local-model] }
+  pull-models: { profiles: [local-model] }

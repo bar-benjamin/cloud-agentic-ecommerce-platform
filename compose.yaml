@@ -89,6 +89,38 @@ services:
       migrate-notifications: { condition: service_completed_successfully }
       kafka: { condition: service_healthy }
 
+  toolbox:
+    <<: *service
+    build: { context: ., args: { SERVICE: toolbox } }
+    environment:
+      <<: *environment
+      DATABASE_URL: postgres://toolbox:${SERVICE_DB_PASSWORD}@postgres:5432/toolbox?sslmode=disable
+      CATALOG_URL: http://catalog:8000
+      ORDERING_URL: http://ordering:8000
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-local}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-ai/embeddinggemma}
+    depends_on:
+      migrate-toolbox: { condition: service_completed_successfully }
+      pull-models: { condition: service_completed_successfully }
+      kafka: { condition: service_healthy }
+
+  assistant:
+    <<: *service
+    build: { context: ., args: { SERVICE: assistant } }
+    environment:
+      <<: *environment
+      DATABASE_URL: postgres://assistant:${SERVICE_DB_PASSWORD}@postgres:5432/assistant?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      CATALOG_URL: http://catalog:8000
+      ORDERING_URL: http://ordering:8000
+      TOOLBOX_URL: http://toolbox:8000/mcp
+      # "local" needs no account and no network. For Amazon Bedrock see the README.
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-local}
+      CHAT_MODEL: ${CHAT_MODEL:-ai/qwen3.5:2b}
+    depends_on:
+      toolbox: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
   migrate-identity:
     <<: *migration
     environment:
@@ -119,8 +151,29 @@ services:
       DATABASE_URL: postgres://notifications:${SERVICE_DB_PASSWORD}@postgres:5432/notifications?sslmode=disable
     volumes: ["./services/notifications/migrations:/migrations:ro"]
 
+  migrate-toolbox:
+    <<: *migration
+    environment:
+      DATABASE_URL: postgres://toolbox:${SERVICE_DB_PASSWORD}@postgres:5432/toolbox?sslmode=disable
+    volumes: ["./services/toolbox/migrations:/migrations:ro"]
+
+  # Docker's own model runner, the free local stand-in for Amazon Bedrock.
+  models:
+    image: docker/model-runner:v1.2.11
+    restart: unless-stopped
+    ports: ["127.0.0.1:12434:12434"]
+    volumes: ["models:/models"]
+
+  # Downloads about 2.3 GB the first time and nothing after that.
+  pull-models:
+    image: docker/model-runner:v1.2.11
+    entrypoint: ["sh", "/pull.sh"]
+    command: ["${CHAT_MODEL:-ai/qwen3.5:2b}", "${EMBEDDING_MODEL:-ai/embeddinggemma}"]
+    volumes: ["./deploy/models/pull.sh:/pull.sh:ro"]
+    depends_on: [models]
+
   postgres:
-    image: postgres:18-alpine
+    image: pgvector/pgvector:pg18
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make setup}
@@ -180,3 +233,4 @@ secrets:
 volumes:
   postgres-data:
   kafka-data:
+  models:

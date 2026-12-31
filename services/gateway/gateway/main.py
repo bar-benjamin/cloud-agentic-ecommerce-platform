@@ -5,8 +5,10 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
 from redis.asyncio import Redis
+from starlette.background import BackgroundTask
 
 from gateway.config import Settings
 from gateway.limits import NORMAL, STRICT, RateLimiter
@@ -21,6 +23,10 @@ ROUTES = {
     "/api/v1/orders": "ordering",
     "/api/v1/payments": "payments",
     "/api/v1/notifications": "notifications",
+    "/api/v1/assistant": "assistant",
+    "/api/v1/search": "toolbox",
+    # For AI agents that speak MCP, for example Claude Code.
+    "/mcp": "toolbox",
 }
 _STRICT_PATHS = {"/api/v1/auth/login", "/api/v1/auth/register"}
 # These describe one connection, not the message, so each side sets its own.
@@ -32,7 +38,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = Settings()
     configure_logging("gateway", settings.log_level)
     async with (
-        create_http_client(timeout=30) as http,
+        create_http_client(timeout=120) as http,
         Redis.from_url(settings.redis_url, socket_timeout=0.5, socket_connect_timeout=0.5) as redis,
     ):
         app.state.http = http
@@ -48,7 +54,7 @@ app = create_app("Gateway", lifespan)
 @app.api_route(
     "/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False
 )
-async def forward(request: Request) -> Response:
+async def forward(request: Request) -> StreamingResponse:
     # Every decision uses the exact URL we are about to call, so a strange path can't be limited
     # as one thing and handled as another.
     target: bytes = request.scope["raw_path"] + b"?" + request.scope["query_string"]
@@ -65,15 +71,22 @@ async def forward(request: Request) -> Response:
     headers = _without_connection_headers(request.headers)
     headers[CORRELATION_HEADER] = correlation_id.get()
     try:
-        answer = await http.request(
+        outgoing = http.build_request(
             request.method,
             url.copy_with(host=service, port=8000),
             headers=headers,
             content=await request.body(),
         )
+        answer = await http.send(outgoing, stream=True)
     except httpx.HTTPError as error:
         raise DependencyUnavailable(f"The {service} service is not answering") from error
-    return Response(answer.content, answer.status_code, _without_connection_headers(answer.headers))
+    # Passed on piece by piece, so the shopper sees the assistant's words as they are written.
+    return StreamingResponse(
+        answer.aiter_raw(),
+        answer.status_code,
+        _without_connection_headers(answer.headers),
+        background=BackgroundTask(answer.aclose),
+    )
 
 
 def _without_connection_headers(headers: Mapping[str, str]) -> dict[str, str]:

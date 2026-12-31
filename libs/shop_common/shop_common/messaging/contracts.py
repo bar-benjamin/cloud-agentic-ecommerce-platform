@@ -4,6 +4,7 @@ Commands ask one service to act. Events say what already happened. The type doub
 Kafka topic. Only add optional fields: old messages may still be waiting in a topic.
 """
 
+from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
@@ -60,6 +61,35 @@ class RefundPayment(Message):
 
 
 # Events
+
+
+class ProductChanged(Message):
+    """A product as it is now. Readers keep the newest one and ignore the rest."""
+
+    type = "product.changed"
+
+    product_id: UUID
+    name: str
+    description: str
+    category: str
+    price_cents: int
+    attributes: dict[str, str | int | float | bool]
+    updated_at: datetime
+
+
+class ProductDeleted(Message):
+    type = "product.deleted"
+
+    product_id: UUID
+
+
+class ReviewAdded(Message):
+    type = "review.added"
+
+    review_id: UUID
+    product_id: UUID
+    rating: int
+    text: str
 
 
 class StockDeducted(Message):

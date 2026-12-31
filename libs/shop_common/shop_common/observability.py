@@ -43,7 +43,7 @@ def configure_logging(service: str, level: str) -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter(service))
     logging.basicConfig(level=level, handlers=[handler], force=True)
-    for name in ("httpx", "aiokafka"):
+    for name in ("httpx", "httpx2", "aiokafka"):
         logging.getLogger(name).setLevel(logging.WARNING)
     # Uvicorn installs its own handlers. Without them its logs reach ours and become JSON too.
     for name in ("uvicorn", "uvicorn.error"):

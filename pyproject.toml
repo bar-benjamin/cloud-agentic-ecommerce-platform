@@ -12,6 +12,7 @@ package = false
 
 [dependency-groups]
 dev = [
+    "assistant",
     "catalog",
     "gateway",
     "identity",
@@ -19,6 +20,7 @@ dev = [
     "ordering",
     "payments",
     "shop-common",
+    "toolbox",
     "asyncpg-stubs>=0.30",
     "mypy>=1.13",
     "pytest>=8.3",
@@ -28,12 +30,14 @@ dev = [
 
 [tool.uv.sources]
 shop-common = { workspace = true }
+assistant = { workspace = true }
 gateway = { workspace = true }
 identity = { workspace = true }
 catalog = { workspace = true }
 ordering = { workspace = true }
 payments = { workspace = true }
 notifications = { workspace = true }
+toolbox = { workspace = true }
 
 [tool.ruff]
 line-length = 100

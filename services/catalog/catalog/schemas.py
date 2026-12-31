@@ -54,6 +54,17 @@ class Product(ProductFields):
     updated_at: datetime
 
 
+class CreateReviewRequest(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class Review(CreateReviewRequest):
+    id: UUID
+    product_id: UUID
+    created_at: datetime
+
+
 class ProductPage(BaseModel):
     items: list[Product]
     next_cursor: UUID | None

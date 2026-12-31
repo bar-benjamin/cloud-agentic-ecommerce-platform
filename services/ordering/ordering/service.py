@@ -35,8 +35,14 @@ class OrderService:
     def __init__(self, pool: Pool) -> None:
         self._pool = pool
 
-    async def check_out(self, user: User, idempotency_key: UUID) -> Order:
-        """Turns the cart into an order. The same key always returns the same order."""
+    async def check_out(
+        self, user: User, idempotency_key: UUID, expected_total_cents: int | None = None
+    ) -> Order:
+        """Turns the cart into an order. The same key always returns the same order.
+
+        A caller that showed the shopper a total can send it along. Then a cart that changed in
+        the meantime is not ordered.
+        """
         async with self._pool.acquire() as connection, connection.transaction():
             orders = OrderRepository(connection)
             await orders.lock_checkout(user.id)
@@ -45,6 +51,9 @@ class OrderService:
             lines = await CartRepository(connection).take_items(user.id)
             if not lines:
                 raise Conflict("The cart is empty")
+            total_cents = sum(line.subtotal_cents for line in lines)
+            if expected_total_cents not in (None, total_cents):
+                raise Conflict("The cart has changed, look at the new total first")
             order = await orders.add(user, idempotency_key, lines)
             await CheckoutSaga(connection).start(order)
             return order

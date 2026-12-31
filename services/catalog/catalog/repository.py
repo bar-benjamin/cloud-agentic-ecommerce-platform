@@ -3,7 +3,14 @@ from uuid import UUID
 
 import asyncpg
 
-from catalog.schemas import CreateProductRequest, Product, ProductQuery, UpdateProductRequest
+from catalog.schemas import (
+    CreateProductRequest,
+    CreateReviewRequest,
+    Product,
+    ProductQuery,
+    Review,
+    UpdateProductRequest,
+)
 from shop_common.postgres import Connection
 
 # Everything except stock, which changes on every sale and has its own endpoint.
@@ -114,6 +121,33 @@ class ProductRepository:
             expected_price_cents,
         )
         return stock
+
+
+class ReviewRepository:
+    def __init__(self, connection: Connection) -> None:
+        self._connection = connection
+
+    async def add(self, product_id: UUID, user_id: UUID, request: CreateReviewRequest) -> Review:
+        row = await self._connection.fetchrow(
+            """
+            INSERT INTO reviews (product_id, user_id, rating, text) VALUES ($1, $2, $3, $4)
+            RETURNING *
+            """,
+            product_id,
+            user_id,
+            request.rating,
+            request.text,
+        )
+        assert row is not None
+        return Review.model_validate(dict(row))
+
+    async def list_for_product(self, product_id: UUID, limit: int) -> list[Review]:
+        rows = await self._connection.fetch(
+            "SELECT * FROM reviews WHERE product_id = $1 ORDER BY id DESC LIMIT $2",
+            product_id,
+            limit,
+        )
+        return [Review.model_validate(dict(row)) for row in rows]
 
 
 def _to_product(row: asyncpg.Record) -> Product:
